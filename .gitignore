@@ -3,5 +3,6 @@ __pycache__/
 .env
 node_modules/
 *.egg-info/
-evals/data/.pytest_cache/
+evals/data/
+.pytest_cache/
 .ruff_cache/
