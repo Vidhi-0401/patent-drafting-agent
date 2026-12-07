@@ -8,4 +8,5 @@ python-dotenv
 spacy
 datasets
 pytest
-ruff
+ruffgoogle-genai
+openai
