@@ -1,0 +1,11 @@
+anthropic
+pydantic
+fastapi
+uvicorn[standard]
+sqlalchemy
+psycopg[binary]
+python-dotenv
+spacy
+datasets
+pytest
+ruff
