@@ -39,21 +39,18 @@ reference claim.
 | 25-50% | 23 |
 | >50% | 20 |
 
-For **20 of 196 patents** the abstract is essentially claim 1 rewritten (HUPD abstracts are often derived from
-the claim). Those patents are flagged `claim_like_abstract = TRUE`, and **eval results are reported both with
-and without them**, because a disclosure built from such an abstract is easy to turn back into the claim.
-**20 of 196 patents (10.2%) have an abstract that overlaps claim 1 by more than 50% (8-word sequences).** They
-are flagged `claim_like_abstract` and reported separately. **Generated disclosures overlap claim 1 by at most
-1.1%.**
+**20 of 196 patents (10.2%) have an abstract that overlaps the reference claim by more than 50% (8-word
+sequences)**: the abstract is essentially claim 1 rewritten (HUPD abstracts are often derived from the claim).
+They are flagged `claim_like_abstract = TRUE`, and **eval results are reported both with and without them**,
+because a disclosure built from such an abstract is easy to turn back into the claim. **Generated disclosures
+overlap the reference claim by at most 1.1%** (all 196: 189 at 0%, 7 between 0% and 1.1%).
 
-(Here "claim 1" means the reference claim defined in section 1, the first independent claim. The disclosure
-figure covers all 196 disclosures: 189 at 0% and 7 between 0% and 1.1%. Reproduce with
-`python -m evals.check_leakage`.)
+"Claim 1" here means the reference claim from section 1, the first independent claim.
 
-All 196 disclosures were generated with `disclosure-v3` on `gemini-3.5-flash-lite` (mean 785 words). Generation
-failures seen: the API returned 503 for longer than the retry budget once (the run is resumable, so nothing was
-lost), and one patent (9707033) failed the format checks three times in a row. The failed outputs were cached,
-so a plain rerun replayed them; `--salt` bypasses the cache and fixed it.
+All 196 disclosures were generated with `disclosure-v3` on `gemini-3.5-flash-lite` (mean 785 words). Failures
+seen: the API returned 503 for longer than the retry budget once (the run is resumable, so nothing was lost),
+and patent 9707033 failed the format checks three times because the failed outputs were cached and replayed;
+`--salt` bypasses the cache and fixed it.
 
 ## 3. The antecedent-basis checker, stress-tested on real claims
 
@@ -65,7 +62,7 @@ positive**. `python -m evals.stress_checker --ablate --plant` runs the checker o
 It only matched a *whole* noun phrase: "the method" had no antecedent in "a feature point identification
 method", bare plurals ("electrodes ... the electrodes") never introduced anything, and spaCy's noun chunker
 sometimes skipped a noun entirely ("an implant having a face"), so every later "the implant" was flagged.
-**About 80% of real claims were flagged, 2.1 issues per claim** (78.5% / 2.05 before the "said" fix below, 79.8% / 2.11 after).
+**About 80% of real claims were flagged, 2.1 issues per claim** (see the "said" note below for why the baseline is 79.8%, not 78.5%).
 
 ### Fixes, added one at a time (cumulative)
 
@@ -95,10 +92,10 @@ without it and clean with it (`tests/test_antecedent.py`).
 
 spaCy tags "said" as a verb and drops it from the noun chunk, so "said processor" became the bare noun
 "processor", which *introduced* a term instead of being checked. Rewriting "said" to "the" before parsing fixes
-it (`test_said_is_a_definite_reference`), and raises the flagged rate from 16.6% to 17.0%: the extra flags are
-real "said X" references that previously slipped through unchecked. A lower false-positive rate is not always
-the goal, and this is a case where it would have been the wrong one to chase. The table above includes this fix
-(it applies to every row, including the baseline).
+it (`test_said_is_a_definite_reference`). It raised the flagged rate (78.5% -> 79.8% for the baseline, 16.6% ->
+17.0% for the final checker) because the extra flags are real "said X" references that previously slipped
+through unchecked. A lower false-positive rate is not always the goal, and this is a case where it would have
+been the wrong one to chase. The table above includes this fix in every row.
 
 ### Did loosening the checker hide real errors?
 
@@ -149,8 +146,8 @@ out. Nothing is tuned on the test set, and `--split test` refuses to run without
 
 **Metrics are deterministic**: antecedent errors per claim (the checker from section 3), % of claims with at
 least one error, % of claim terms supported in the description, claim counts, dependency errors (a dependent
-claim citing no earlier claim), plus cost and latency. The LLM breadth judge is deferred until it can be
-calibrated against hand labels. "Supported (strict)" means the term appears in the description as a contiguous
+claim citing no earlier claim), plus cost and latency. Breadth is not measured here; that is the LLM judge in
+section 5, which is not yet calibrated. "Supported (strict)" means the term appears in the description as a contiguous
 run of lemmas; "lenient" means every word of the term appears somewhere in it.
 
 ### Dev results (n = 30), baseline_v1
@@ -186,9 +183,9 @@ needed exactly one call.
   claim_like_abstract column has 3 patents, so it shows nothing yet. It matters only on the 166-patent test set
   (17 such patents).
 - **The independent claim is invented from a disclosure, so there is no ground truth for breadth here.** That
-  is the judge's job later; none of these numbers say whether the claims are *good*.
+  is the judge's job (section 5); none of these numbers say whether the claims are *good*.
 - Output claims contain concrete values (e.g. "6 millimeters", "30 teeth") because the disclosure prompt asked
-  for concrete detail. Real claims are usually broader, which will matter when the breadth judge arrives.
+  for concrete detail. Real claims are usually broader, which the breadth judge should expose.
 
 ## 5. The breadth judge (`judge_breadth_v2`): built, NOT yet calibrated
 
@@ -209,7 +206,7 @@ The judge model and prompt version are stored in `runs.metrics -> 'judge'` for e
 judge is `gemini-3.5-flash`, a different and stronger model than the `gemini-3.5-flash-lite` generator, because a
 judge that shares the generator's model tends to favour its output. Override with `JUDGE_MODEL`.
 
-**Hand labels, kept blind.** `evals/labels/dev_to_label.csv` has the real claim, the generated claim and empty
+**Labels, kept blind.** `python -m evals.label` exports the real claim, the generated claim and empty
 `human_coverage` / `human_extra` columns, in shuffled order, with **no judge output**. Both dimensions are binned
 (coverage low/medium/high at 40% and 75%; extra little/some/most at 25% and 60% of the generated claim) so the
 human and the judge can be compared with Cohen's kappa. The bins are shares, not counts, so they do not depend on
@@ -225,11 +222,17 @@ with a bootstrap interval, the confusion matrix and the biggest disagreements.
   generated claim to recite the limitation itself, to prefer "partial" over "present" and "absent" over "partial"
   when unsure, and not to credit preambles that merely sound alike. This was fixed on one example, so whether v2
   is still lenient is exactly what the hand labels must answer.
-- **Judge unavailable under quota.** `gemini-3.5-flash` returned HTTP 429 persistently, and at the time of
-  writing only **6 of the 30** dev outputs are judged with v2. Nothing here is a result yet.
+- **Judge unavailable under quota.** `gemini-3.5-flash` returned HTTP 429 persistently, so only **6 of the 30**
+  dev outputs are judged with v2. The cause of the 429s was not fully diagnosed.
 
 ### Status
 
-Not run: the other 24 dev outputs (blocked by the 429 quota) and the human labels (30 rows, 0 labelled). No kappa
-exists, so **no judge number should be quoted or used to compare variants until the labels are in and agreement
-is acceptable.** The test set has not been touched (`--split test` needs `--allow-test`).
+- **Judge:** 6 / 30 dev outputs done; the other 24 are blocked by the 429s (`python -m evals.judge --split dev`
+  resumes them).
+- **Labels:** all 30 rows in `evals/labels/dev_labeled.csv` (a copy of the blind export) were labelled by
+  **Claude, an AI, not a human**, so a kappa against them measures model-vs-model agreement, not agreement with
+  an expert. `evals/labels/dev_to_label.csv` was later overwritten by an outside process with a different schema
+  (`ai_*` / `reviewed_*` columns, no claim text); the original is in git (commit ab70b5f).
+- **Kappa:** none yet (`python -m evals.agreement --labels evals/labels/dev_labeled.csv` once the judge is
+  done). **No judge number should be quoted or used to compare variants until agreement is acceptable.**
+- The test set has not been touched (`--split test` needs `--allow-test`).
