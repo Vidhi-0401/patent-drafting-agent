@@ -42,7 +42,18 @@ reference claim.
 For **20 of 196 patents** the abstract is essentially claim 1 rewritten (HUPD abstracts are often derived from
 the claim). Those patents are flagged `claim_like_abstract = TRUE`, and **eval results are reported both with
 and without them**, because a disclosure built from such an abstract is easy to turn back into the claim.
-(Disclosure-vs-claim leakage is filled in once generation finishes; see section 5.)
+**20 of 196 patents (10.2%) have an abstract that overlaps claim 1 by more than 50% (8-word sequences).** They
+are flagged `claim_like_abstract` and reported separately. **Generated disclosures overlap claim 1 by at most
+1.1%.**
+
+(Here "claim 1" means the reference claim defined in section 1, the first independent claim. The disclosure
+figure covers all 196 disclosures: 189 at 0% and 7 between 0% and 1.1%. Reproduce with
+`python -m evals.check_leakage`.)
+
+All 196 disclosures were generated with `disclosure-v3` on `gemini-3.5-flash-lite` (mean 785 words). Generation
+failures seen: the API returned 503 for longer than the retry budget once (the run is resumable, so nothing was
+lost), and one patent (9707033) failed the format checks three times in a row. The failed outputs were cached,
+so a plain rerun replayed them; `--salt` bypasses the cache and fixed it.
 
 ## 3. The antecedent-basis checker, stress-tested on real claims
 

@@ -120,6 +120,7 @@ def format_problems(disclosure: str) -> list[str]:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--salt", default="", help="bypass cached responses (e.g. to retry patents that failed the checks)")
     a = ap.parse_args()
 
     load_dotenv()
@@ -136,7 +137,7 @@ def main() -> int:
         system, user = build_prompt(title, abstract, background)
         text_out = None
         for attempt in range(3):
-            r = llm.complete(system, user, salt=f"try{attempt}" if attempt else "")
+            r = llm.complete(system, user, salt=a.salt + (f"try{attempt}" if attempt else ""))
             tok_in += r.tokens_in or 0
             tok_out += r.tokens_out or 0
             bad = violations(r.text) + format_problems(r.text)
