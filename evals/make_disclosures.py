@@ -7,38 +7,48 @@ columns), so the real claims remain a clean reference for the evals.
 Resumable: patents that already have a disclosure are skipped. Responses are cached
 in Postgres (llm_cache). Each row records the model and PROMPT_VERSION.
 
-Usage: python -m evals.make_disclosures [--limit N]
+Usage: python -m evals.make_disclosures [--limit N]   (or: python evals/make_disclosures.py)
 """
 
 import argparse
 import os
 import re
 import sys
+from pathlib import Path
 
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
 
-from agent.llm import LLM
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # allow running as a file
 
-PROMPT_VERSION = "disclosure-v1"
+from agent.llm import LLM  # noqa: E402
+
+PROMPT_VERSION = "disclosure-v3"
 
 SYSTEM = (
     "You are an inventor writing an internal invention disclosure for your company's patent attorney. "
-    "You write in plain, natural inventor language, not legal language."
+    "You write in plain, natural inventor language, not legal language. "
+    "You output only the disclosure itself, never commentary about the task."
 )
 
-USER_TEMPLATE = """Write an invention disclosure (roughly 500-800 words, about 1-2 pages) for the invention described below.
+HEADINGS = ["1. The problem", "2. Our solution", "3. How it works", "4. Variations"]
 
-Cover, with short plain headings:
-1. The problem we were trying to solve
-2. Our solution (the core idea, in your own words)
-3. How it works (components, what each does, how they interact, the sequence of operation)
-4. Variations and alternatives we considered
+USER_TEMPLATE = """Write an invention disclosure of roughly 500-800 words for the invention described below.
+
+Use exactly these four plain-text section headings, each on its own line, in this order:
+1. The problem
+2. Our solution
+3. How it works
+4. Variations
+
+Under them cover: the problem we were trying to solve; the core idea in your own words; how it works (components, what each does, how they interact, the sequence of operation); and variations and alternatives we considered.
 
 Rules:
-- Plain inventor language. Do NOT use patent-claim language: avoid "comprising", "wherein", "said", "whereby", "configured to" boilerplate, and never mention claims.
-- Do not number or format anything as claims.
-- Only describe things reasonably supported by the material below; you may elaborate sensibly on how it works and give plausible variations, but do not invent specific numbers or results.
+- Add concrete implementation detail that is not in the abstract, such as example parameters, materials, algorithms, or alternative embodiments. Do not just restate the abstract's steps in the same order.
+- State concrete values directly, for example "the shaft is a 10 mm stainless-steel tube", and do not write "e.g." or "i.e." anywhere. Do not hedge every value; just say what the design uses. These are design choices, not measured results: do not invent experimental results, test data or performance figures.
+- Plain inventor language. Do not use patent-claim language: avoid "comprising", "wherein", "said", "whereby" and "configured to" boilerplate, and never mention claims.
+- Output plain text only: no markdown (no #, ** or bullet symbols), no title line, no preamble, and no closing remarks. Start directly with the first heading.
+- Never repeat or refer to these instructions, the word count, or the source material labels (TITLE, ABSTRACT, BACKGROUND).
 
 TITLE: {title}
 
@@ -69,6 +79,44 @@ def violations(disclosure: str) -> list[str]:
     return sorted({m.group(1).lower() for m in BANNED.finditer(disclosure)})
 
 
+_MARKDOWN = re.compile(r"(\*\*|^\s*#|^\s*[-*•]\s)", re.M)
+_ABBREV = re.compile(r"(?<![a-z])(?:e\.g\.|i\.e\.)", re.I)
+_LEAK = re.compile(r"\b(TITLE|ABSTRACT|BACKGROUND)\s*:|word count|these instructions", re.I)
+
+
+def _heading_re(h: str) -> "re.Pattern[str]":
+    # exact heading, or the heading followed by a few extra words ("4. Variations and alternatives")
+    return re.compile(rf"^{re.escape(h)}(?:[ :][^\n]{{0,40}})?[ ]*$", re.M)
+
+
+def normalize_headings(disclosure: str) -> str:
+    """Rewrite headings that carry extra words to the exact plain heading."""
+    for h in HEADINGS:
+        disclosure = _heading_re(h).sub(h, disclosure, count=1)
+    return disclosure
+
+
+def format_problems(disclosure: str) -> list[str]:
+    """Structural checks: plain headings in order, no markdown, no prompt echo."""
+    problems = []
+    pos = 0
+    for h in HEADINGS:
+        m = _heading_re(h).search(disclosure, pos)
+        if not m:
+            problems.append(f"missing heading '{h}'")
+            break
+        pos = m.end()
+    if disclosure.lstrip()[: len(HEADINGS[0])] != HEADINGS[0]:
+        problems.append("does not start with first heading")
+    if _ABBREV.search(disclosure):
+        problems.append("e.g./i.e.")
+    if _MARKDOWN.search(disclosure):
+        problems.append("markdown")
+    if _LEAK.search(disclosure):
+        problems.append("instruction/label leak")
+    return problems
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=None)
@@ -91,13 +139,13 @@ def main() -> int:
             r = llm.complete(system, user, salt=f"try{attempt}" if attempt else "")
             tok_in += r.tokens_in or 0
             tok_out += r.tokens_out or 0
-            bad = violations(r.text)
+            bad = violations(r.text) + format_problems(r.text)
             if not bad:
-                text_out = r.text
+                text_out = normalize_headings(r.text).strip()
                 break
-            print(f"  {pid}: banned words {bad}; regenerating")
+            print(f"  {pid}: rejected {bad}; regenerating")
         if text_out is None:
-            print(f"[{i}/{len(pending)}] {pid}: SKIPPED (kept using claim language)")
+            print(f"[{i}/{len(pending)}] {pid}: SKIPPED (output kept failing checks)")
             skipped += 1
             continue
         with engine.begin() as c:

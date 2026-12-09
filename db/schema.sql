@@ -48,3 +48,4 @@ CREATE TABLE IF NOT EXISTS llm_cache (
   tokens_out  INT,
   created_at  TIMESTAMPTZ DEFAULT now()
 );
+ALTER TABLE patents ADD COLUMN IF NOT EXISTS claim_like_abstract BOOLEAN;
