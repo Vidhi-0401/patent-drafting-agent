@@ -27,6 +27,8 @@ class LLMResult:
     tokens_in: int | None
     tokens_out: int | None
     cached: bool
+    latency_s: float | None = None  # wall time of the original call, including retries and throttling
+    attempts: int = 1
 
 
 def cache_key(model: str, system: str, user: str, params: dict) -> str:
@@ -56,19 +58,24 @@ class LLM:
             time.sleep(wait)
         self._last_call = time.monotonic()
 
-    def complete(self, system: str, user: str, *, max_tokens: int = 4096, temperature: float = 0.7, salt: str = "") -> LLMResult:
+    def complete(
+        self, system: str, user: str, *, max_tokens: int = 4096, temperature: float = 0.7, salt: str = "", json_mode: bool = False
+    ) -> LLMResult:
         """`salt` lets a caller bypass the cache deliberately (e.g. a retry for a bad output)."""
         params = {"max_tokens": max_tokens, "temperature": temperature, "salt": salt}
+        if json_mode:
+            params["json_mode"] = True  # only added when on, so existing cache keys are unchanged
         key = cache_key(self.model, system, user, params)
         if self.engine is not None:
             with self.engine.connect() as c:
                 row = c.execute(
-                    text("SELECT response, tokens_in, tokens_out FROM llm_cache WHERE key = :k"), {"k": key}
+                    text("SELECT response, tokens_in, tokens_out, latency_s FROM llm_cache WHERE key = :k"), {"k": key}
                 ).first()
             if row:
-                return LLMResult(row[0], self.model, row[1], row[2], True)
+                return LLMResult(row[0], self.model, row[1], row[2], True, float(row[3]) if row[3] is not None else None)
 
         last_err: Exception | None = None
+        t0 = time.monotonic()
         for attempt in range(self.max_retries):
             self._throttle()
             try:
@@ -77,22 +84,29 @@ class LLM:
                     messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
                     max_tokens=max_tokens,
                     temperature=temperature,
+                    **({"response_format": {"type": "json_object"}} if json_mode else {}),
                 )
                 out = (resp.choices[0].message.content or "").strip()
                 if not out:
                     raise ValueError("empty completion")
                 usage = resp.usage
                 result = LLMResult(
-                    out, self.model, getattr(usage, "prompt_tokens", None), getattr(usage, "completion_tokens", None), False
+                    out,
+                    self.model,
+                    getattr(usage, "prompt_tokens", None),
+                    getattr(usage, "completion_tokens", None),
+                    False,
+                    time.monotonic() - t0,
+                    attempt + 1,
                 )
                 if self.engine is not None:
                     with self.engine.begin() as c:
                         c.execute(
                             text(
-                                "INSERT INTO llm_cache (key, model, response, tokens_in, tokens_out) "
-                                "VALUES (:k, :m, :r, :ti, :to) ON CONFLICT (key) DO NOTHING"
+                                "INSERT INTO llm_cache (key, model, response, tokens_in, tokens_out, latency_s) "
+                                "VALUES (:k, :m, :r, :ti, :to, :lat) ON CONFLICT (key) DO NOTHING"
                             ),
-                            dict(k=key, m=self.model, r=out, ti=result.tokens_in, to=result.tokens_out),
+                            dict(k=key, m=self.model, r=out, ti=result.tokens_in, to=result.tokens_out, lat=result.latency_s),
                         )
                 return result
             except APIStatusError as e:

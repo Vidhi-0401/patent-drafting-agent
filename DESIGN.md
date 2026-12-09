@@ -133,3 +133,59 @@ Reproduce:
 ```
 python -m evals.stress_checker --ablate --plant
 ```
+
+## 4. Baseline: one prompt, no tools (`baseline_v1`)
+
+`python -m evals.baseline --split dev` then `python -m evals.report --split dev`.
+
+**Setup.** One call per patent: disclosure in, JSON out (`independent_claim`, 5-8 `dependent_claims`,
+`description`). No tools, no checker, no revision loop. The model sees only the disclosure (a test enforces
+this). Each patent is one `runs` row (variant `baseline_v1`, metrics as JSON, cost, latency) and one `steps` row
+per LLM call (tokens, prompt, raw output).
+
+**Splits.** Seeded and stratified (`python -m evals.make_splits`): **dev = 30 patents** (3 claim_like_abstract +
+27 clean, the same 10% share as the full set) for all prompt iteration; **test = 166 patents** (17 + 149) held
+out. Nothing is tuned on the test set, and `--split test` refuses to run without `--allow-test`.
+
+**Metrics are deterministic**: antecedent errors per claim (the checker from section 3), % of claims with at
+least one error, % of claim terms supported in the description, claim counts, dependency errors (a dependent
+claim citing no earlier claim), plus cost and latency. The LLM breadth judge is deferred until it can be
+calibrated against hand labels. "Supported (strict)" means the term appears in the description as a contiguous
+run of lemmas; "lenient" means every word of the term appears somewhere in it.
+
+### Dev results (n = 30), baseline_v1
+
+| Metric | All (n=30) | Clean (n=27) | claim_like_abstract (n=3) |
+|---|---|---|---|
+| antecedent errors / claim | 0.185 [0.085, 0.325] | 0.182 | 0.208 |
+| % claims with >=1 antecedent error | 13.4% [7.5%, 20.9%] | 13.1% | 16.7% |
+| % claim terms supported (strict) | 79.2% [76.4%, 81.9%] | 79.6% | 75.8% |
+| % claim terms supported (lenient) | 91.4% [89.7%, 93.0%] | 91.8% | 87.5% |
+| dependency errors / claim | 0.000 | 0.000 | 0.000 |
+| dependent claims / patent | 6.9 | 6.9 | 7.0 |
+| % patents with 5-8 dependents | 100% | 100% | 100% |
+| cost / patent (est. list price) | $0.0042 | $0.0042 | $0.0044 |
+| latency / patent, mean, median | 10.8 s, 9.0 s | 10.9 s, 8.5 s | 10.2 s, 10.6 s |
+
+Brackets are 95% bootstrap intervals over patents. Cost is estimated at third-party-reported list prices for
+gemini-3.5-flash-lite ($0.30 in / $2.50 out per million tokens, output including thinking tokens); I could not
+confirm them against Google's own page, and the free tier costs $0. No run failed to parse and every output
+needed exactly one call.
+
+### How to read this (read before trusting any later improvement)
+
+- **The antecedent metric has almost no headroom.** The checker flags 17.0% of *human, examiner-allowed*
+  claims (section 3), and the baseline's rate is 13.4%. The baseline is already inside the checker's noise
+  floor, so "fewer antecedent errors" cannot be claimed as a win until the checker's false positives are lower
+  or the errors are verified another way (a human-labelled sample, or an LLM check on the flagged claims).
+- **Support is the metric with room to move:** about 1 in 5 claim terms (strict) does not appear in the
+  description. The lenient figure (91%) says most of those are rewordings and not missing concepts, so the
+  strict number is partly a paraphrase effect. A reference value from human-written specifications would say
+  what is achievable, and I have not computed it.
+- **n = 30 is small.** The intervals are wide (antecedent errors / claim: 0.085 to 0.325), and the
+  claim_like_abstract column has 3 patents, so it shows nothing yet. It matters only on the 166-patent test set
+  (17 such patents).
+- **The independent claim is invented from a disclosure, so there is no ground truth for breadth here.** That
+  is the judge's job later; none of these numbers say whether the claims are *good*.
+- Output claims contain concrete values (e.g. "6 millimeters", "30 teeth") because the disclosure prompt asked
+  for concrete detail. Real claims are usually broader, which will matter when the breadth judge arrives.
