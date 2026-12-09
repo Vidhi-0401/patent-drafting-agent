@@ -65,7 +65,7 @@ positive**. `python -m evals.stress_checker --ablate --plant` runs the checker o
 It only matched a *whole* noun phrase: "the method" had no antecedent in "a feature point identification
 method", bare plurals ("electrodes ... the electrodes") never introduced anything, and spaCy's noun chunker
 sometimes skipped a noun entirely ("an implant having a face"), so every later "the implant" was flagged.
-**78.5% of real claims were flagged, 2.05 issues per claim.**
+**About 80% of real claims were flagged, 2.1 issues per claim** (78.5% / 2.05 before the "said" fix below, 79.8% / 2.11 after).
 
 ### Fixes, added one at a time (cumulative)
 
@@ -74,22 +74,31 @@ without it and clean with it (`tests/test_antecedent.py`).
 
 | Fixes enabled (cumulative) | Flagged claims | Issues / claim |
 |---|---|---|
-| none (v0 baseline) | 78.5% | 2.046 |
-| + head_match: match on head noun / drop ordinals | 58.8% | 1.234 |
-| + bare_nouns: bare plurals and mass nouns introduce | 40.2% | 0.664 |
-| + quantifiers: "at least one", "one or more", "each" | 40.2% | 0.667 |
-| + exempt_heads: "the claim", "the steps of", "the group", generic preamble nouns | 26.2% | 0.480 |
-| + multi_parent: "claims 1 or 2", "claims 1-3" | 26.1% | 0.469 |
-| + possessive: "the patient's wrist" needs only "patient" | 25.9% | 0.458 |
-| + root_fallback: a mis-tagged noun still counts | 25.9% | 0.459 |
-| + missed_indef: "a/an" the chunker skipped | 23.4% | 0.416 |
-| + inherent: "the length of", "the distal end", "the surface" | 20.0% | 0.338 |
-| + preamble_subject: "The medical device of claim 23" | 18.9% | 0.324 |
-| + anatomy: "the femur", "the body" (A61B domain) | 18.3% | 0.298 |
-| + transition: "the method comprising" | **16.6%** | **0.277** |
-| *(optional)* + loose_match | 11.4% | 0.191 |
+| none (v0 baseline) | 79.8% | 2.111 |
+| + head_match: match on head noun / drop ordinals | 60.3% | 1.282 |
+| + bare_nouns: bare plurals and mass nouns introduce | 40.9% | 0.685 |
+| + quantifiers: "at least one", "one or more", "each" | 41.0% | 0.688 |
+| + exempt_heads: "the claim", "the steps of", "the group", generic preamble nouns | 26.6% | 0.493 |
+| + multi_parent: "claims 1 or 2", "claims 1-3" | 26.5% | 0.482 |
+| + possessive: "the patient's wrist" needs only "patient" | 26.3% | 0.471 |
+| + root_fallback: a mis-tagged noun still counts | 26.3% | 0.471 |
+| + missed_indef: "a/an" the chunker skipped | 23.7% | 0.424 |
+| + inherent: "the length of", "the distal end", "the surface" | 20.5% | 0.346 |
+| + preamble_subject: "The medical device of claim 23" | 19.3% | 0.331 |
+| + anatomy: "the femur", "the body" (A61B domain) | 18.7% | 0.305 |
+| + transition: "the method comprising" | **17.0%** | **0.283** |
+| *(optional)* + loose_match | 11.7% | 0.195 |
 
-**False positives on human claims: 78.5% -> 16.6% of claims** (2.05 -> 0.28 issues per claim).
+**False positives on human claims: 79.8% -> 17.0% of claims** (2.11 -> 0.28 issues per claim).
+
+### A fix that made the number worse: "said"
+
+spaCy tags "said" as a verb and drops it from the noun chunk, so "said processor" became the bare noun
+"processor", which *introduced* a term instead of being checked. Rewriting "said" to "the" before parsing fixes
+it (`test_said_is_a_definite_reference`), and raises the flagged rate from 16.6% to 17.0%: the extra flags are
+real "said X" references that previously slipped through unchecked. A lower false-positive rate is not always
+the goal, and this is a case where it would have been the wrong one to chase. The table above includes this fix
+(it applies to every row, including the baseline).
 
 ### Did loosening the checker hide real errors?
 
@@ -104,10 +113,10 @@ The 11 misses: 5 are nouns the exemptions deliberately cover ("group", "organ", 
 "side"), the price of the `exempt_heads`, `inherent` and `anatomy` fixes. The other 6 are an artifact of the test
 (my picker took an adjective such as "surgical" or "radiographic" for a noun, and it matches an earlier
 "surgical device"). The honest recall on real noun errors is therefore about 184/189 = 97%, with the 5 misses
-being a deliberate trade-off. `loose_match` (any shared noun counts) cuts false positives to 11.4%, but a
+being a deliberate trade-off. `loose_match` (any shared noun counts) cuts false positives to 11.7%, but a
 two-word error like "the second sensor" is then excused by any earlier "sensor", so it is **off by default**.
 
-### What is left (16.6%) and what failed
+### What is left (17.0%) and what failed
 
 - Mostly **parser noise** (spaCy mis-tags "comprising", "satisfies" and similar as nouns), gerund
   back-references ("the tightening" to "tightening the screw"), and hyphenated or numbered terms.

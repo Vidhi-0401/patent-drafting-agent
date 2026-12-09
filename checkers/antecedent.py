@@ -99,7 +99,9 @@ class _Chunk:
 
 @lru_cache(maxsize=None)
 def _parse(text: str) -> tuple[_Chunk, ...]:
-    doc = nlp(text)
+    # "said X" is a definite reference, but spaCy tags "said" as a verb and drops it from the noun chunk,
+    # which turns "said processor" into an *introduction*. Rewrite it to "the " (same length, so offsets hold).
+    doc = nlp(re.sub(r"\bsaid\b", "the ", text, flags=re.I))
     out = [_Chunk(c.start_char, tuple((t.lower_, t.lemma_.lower(), t.pos_) for t in c), False) for c in doc.noun_chunks]
     covered = {t.i for c in doc.noun_chunks for t in c}
     for t in doc:

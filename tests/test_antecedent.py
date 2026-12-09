@@ -108,3 +108,21 @@ def test_valid_claim_set_is_clean():
               2: "The device of claim 1, wherein the sensor is optical.",
               3: "The device of claim 2, wherein the processor determines a rate from the sensor."}
     assert check_antecedent_basis(claims) == []
+
+
+def test_said_is_a_definite_reference():
+    ok = {1: "A device comprising a sensor, wherein said sensor is optical."}
+    bad = {1: "A device comprising a sensor, wherein said processor reads the sensor."}
+    assert check_antecedent_basis(ok) == []
+    assert [i.term for i in check_antecedent_basis(bad)] == ["processor"]
+
+
+def test_plural_introduction_supports_singular_and_plural_references():
+    claims = {1: "A system comprising a plurality of sensors, wherein the sensor is optical and the sensors are coupled."}
+    assert check_antecedent_basis(claims) == []
+
+
+def test_one_or_more_introduces():
+    claims = {1: "A system comprising one or more processors, wherein the processors read a signal from a sensor.",
+              2: "The system of claim 1, wherein the one or more processors are coupled to the sensor."}
+    assert check_antecedent_basis(claims) == []
