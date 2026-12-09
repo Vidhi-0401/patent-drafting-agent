@@ -189,3 +189,47 @@ needed exactly one call.
   is the judge's job later; none of these numbers say whether the claims are *good*.
 - Output claims contain concrete values (e.g. "6 millimeters", "30 teeth") because the disclosure prompt asked
   for concrete detail. Real claims are usually broader, which will matter when the breadth judge arrives.
+
+## 5. The breadth judge (`judge_breadth_v2`): built, NOT yet calibrated
+
+`python -m evals.judge --split dev`; labelling and agreement: `python -m evals.label`, `python -m evals.agreement`.
+
+**What it measures.** For each output, three JSON calls at temperature 0: extract the elements of the *real*
+first independent claim; extract the elements of the *generated* independent claim (a separate call, so neither
+extraction sees the other claim); then match each real element to the generated claim as present, partial or
+absent. Reported per patent:
+
+- **element coverage**: real elements present in the generated claim (strict = present only; score = present +
+  half of partial)
+- **extra limitations**: generated elements with no counterpart in the real claim. These are computed in code
+  as all generated elements minus the ones the matcher used, not read from the model's own "extra" list. The
+  size of the disagreement between the two is stored as `extra_list_disagreement` (a consistency signal).
+
+The judge model and prompt version are stored in `runs.metrics -> 'judge'` for every judged run. The default
+judge is `gemini-3.5-flash`, a different and stronger model than the `gemini-3.5-flash-lite` generator, because a
+judge that shares the generator's model tends to favour its output. Override with `JUDGE_MODEL`.
+
+**Hand labels, kept blind.** `evals/labels/dev_to_label.csv` has the real claim, the generated claim and empty
+`human_coverage` / `human_extra` columns, in shuffled order, with **no judge output**. Both dimensions are binned
+(coverage low/medium/high at 40% and 75%; extra little/some/most at 25% and 60% of the generated claim) so the
+human and the judge can be compared with Cohen's kappa. The bins are shares, not counts, so they do not depend on
+how finely the judge happens to split a claim into elements. `evals.agreement` reports kappa, weighted kappa
+with a bootstrap interval, the confusion matrix and the biggest disagreements.
+
+### Judge failure modes seen so far
+
+- **Leniency (observed, mitigated).** On the first output I read by hand, `judge_breadth_v1` marked real elements
+  "present" while its own reasons admitted gaps: a named method (Empirical Mode Decomposition) was missing, a
+  step was credited because it "inherently" divides, a summed *subset* was credited as the full combination, and
+  a preamble about a different task was credited. Crediting what is implied inflates coverage. `v2` requires the
+  generated claim to recite the limitation itself, to prefer "partial" over "present" and "absent" over "partial"
+  when unsure, and not to credit preambles that merely sound alike. This was fixed on one example, so whether v2
+  is still lenient is exactly what the hand labels must answer.
+- **Judge unavailable under quota.** `gemini-3.5-flash` returned HTTP 429 persistently, and at the time of
+  writing only **6 of the 30** dev outputs are judged with v2. Nothing here is a result yet.
+
+### Status
+
+Not run: the other 24 dev outputs (blocked by the 429 quota) and the human labels (30 rows, 0 labelled). No kappa
+exists, so **no judge number should be quoted or used to compare variants until the labels are in and agreement
+is acceptable.** The test set has not been touched (`--split test` needs `--allow-test`).

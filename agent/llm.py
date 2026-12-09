@@ -37,10 +37,12 @@ def cache_key(model: str, system: str, user: str, params: dict) -> str:
 
 
 class LLM:
-    def __init__(self, engine: Engine | None = None, *, min_interval: float | None = None, max_retries: int = 8):
+    def __init__(
+        self, engine: Engine | None = None, *, min_interval: float | None = None, max_retries: int = 8, model: str | None = None
+    ):
         load_dotenv()
         self.engine = engine
-        self.model = os.environ["LLM_MODEL"]
+        self.model = model or os.environ["LLM_MODEL"]  # `model` lets e.g. the judge use a different model
         self.client = OpenAI(
             api_key=os.environ["LLM_API_KEY"],
             base_url=os.environ.get("LLM_BASE_URL"),

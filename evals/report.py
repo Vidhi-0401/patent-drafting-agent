@@ -76,6 +76,18 @@ def column(rows: list[dict]) -> dict[str, str]:
     out["cost / patent, USD (est. list price)"] = f"${statistics.mean(r['cost'] for r in ok):.4f}"
     out["latency / patent, s (mean, median)"] = f"{statistics.mean(r["latency"] for r in ok):.1f}, {statistics.median(r['latency'] for r in ok):.1f}"
     out["LLM calls / patent (mean)"] = fmt(statistics.mean(r["m"]["attempts"] for r in ok), "num")
+    j = [{"m": r["m"]["judge"]} for r in ok if r["m"].get("judge")]
+    if j:
+        out["-- breadth judge --"] = ""
+        out["n judged"] = str(len(j))
+        out["element coverage, strict (present only)"] = fmt(ratio(j, "n_present", "n_ref_elements"), "pct", ratio_ci(j, "n_present", "n_ref_elements"))
+        out["element coverage (present + half partial)"] = fmt(
+            (sum(r["m"]["n_present"] + 0.5 * r["m"]["n_partial"] for r in j) / sum(r["m"]["n_ref_elements"] for r in j)), "pct")
+        out["extra limitations / patent (mean)"] = fmt(statistics.mean(r["m"]["n_extra"] for r in j), "num")
+        out["extra share of generated elements"] = fmt(ratio(j, "n_extra", "n_gen_elements"), "pct", ratio_ci(j, "n_extra", "n_gen_elements"))
+        out["real-claim elements / patent (mean)"] = fmt(statistics.mean(r["m"]["n_ref_elements"] for r in j), "num")
+        out["generated elements / patent (mean)"] = fmt(statistics.mean(r["m"]["n_gen_elements"] for r in j), "num")
+        out["judge model, prompt"] = "; ".join(sorted({f"{r['m']['model']}, {r['m']['prompt_version']}" for r in j}))
     return out
 
 
@@ -92,7 +104,7 @@ def main() -> int:
         "Clean (abstract not claim-like)": column([r for r in rows if not r["flagged"]]),
         "claim_like_abstract": column([r for r in rows if r["flagged"]]),
     }
-    metrics = list(cols["All"])
+    metrics = list(dict.fromkeys(m for c in cols.values() for m in c))
     print(f"\nvariant={a.variant}  split={a.split}\n")
     print("| Metric | " + " | ".join(cols) + " |")
     print("|---|" + "---|" * len(cols))
